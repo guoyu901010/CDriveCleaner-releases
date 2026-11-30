@@ -1,0 +1,62 @@
+name: Feedback digest
+
+on:
+  schedule:
+    # 每周一 09:00（北京时间）= 周一 01:00 UTC
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  issues: read
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+    steps:
+      - name: Collect open feedback
+        id: collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh issue list --state open --limit 200 \
+            --json number,title,labels,createdAt,comments \
+            > issues.json
+          python3 - <<'PY'
+          import json, datetime, os
+          issues = json.load(open('issues.json'))
+          def labels(i):
+              return {l['name'] for l in i['labels']}
+          bugs = [i for i in issues if 'bug' in labels(i)]
+          ideas = [i for i in issues if 'suggestion' in labels(i)]
+          other = [i for i in issues if i not in bugs and i not in ideas]
+          week = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)
+          fresh = [i for i in issues if datetime.datetime.fromisoformat(i['createdAt'].replace('Z','+00:00')) >= week]
+          lines = [
+              f"本周新增 {len(fresh)} 条，未处理共 {len(issues)} 条（Bug {len(bugs)} / 建议 {len(ideas)} / 其他 {len(other)}）",
+          ]
+          for i in fresh[:10]:
+              lines.append(f"#{i['number']} {i['title'][:80]}")
+          text = "CDriveCleaner 反馈周报\n" + "\n".join(lines)
+          open('digest.txt','w',encoding='utf-8').write(text)
+          open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8').write(text + "\n")
+          print(text)
+          PY
+      - name: Push to Feishu
+        if: env.FEISHU_WEBHOOK != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          text = open('digest.txt', encoding='utf-8').read()
+          body = json.dumps({"msg_type": "text", "content": {"text": text}}).encode()
+          req = urllib.request.Request(os.environ['FEISHU_WEBHOOK'], data=body,
+                                       headers={'Content-Type': 'application/json'})
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print(resp.status, resp.read().decode()[:200])
+          PY
