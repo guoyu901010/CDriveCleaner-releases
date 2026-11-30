@@ -1,0 +1,56 @@
+name: 报告问题
+description: 应用崩溃、扫描/清理结果不对、安装或更新失败
+title: "[Bug] "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。更快的方式：应用内 **设置 → 反馈问题 / 提建议**，它会自动生成脱敏日志和运行环境，并预填到这里。
+
+        提交前请确认正文里没有你不想公开的私人路径、文件名或账号。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你期望的结果 vs 实际结果；有报错原文就贴原文。
+      placeholder: 例如：扫描 C 盘到 60% 时切到树图页面，界面卡住约 10 秒后闪退。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 越具体越好；只在某些目录/某些操作下出现也请写明。
+      placeholder: |
+        1. 打开应用，选择 C 盘
+        2. 等待扫描到 60%
+        3. 点击「树图」
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 设置页标题旁的版本徽标，或安装包文件名。
+      placeholder: v3.0.29
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      placeholder: Windows 11 23H2 (22631.4460)
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志（可选）
+      description: 应用内反馈会自动附带脱敏日志；手动提交时可在「设置 → 打开日志目录」里取 errors.log。
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私确认
+      options:
+        - label: 我知道这个 Issue 是公开的，正文里没有私人文件内容或账号信息。
+          required: true

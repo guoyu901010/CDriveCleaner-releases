@@ -35,7 +35,7 @@ jobs:
       - name: Build
         run: dotnet build CDriveCleaner.sln -c Release
 
-      - name: Test (236)
+      - name: Test (251)
         run: dotnet run --project tests/CDriveCleaner.Core.TestRunner/CDriveCleaner.Core.TestRunner.csproj -c Release
 
       - name: Publish single-file exe

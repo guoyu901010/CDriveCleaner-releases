@@ -1,0 +1,74 @@
+name: feedback
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_TITLE: ${{ github.event.issue.title }}
+      ISSUE_URL: ${{ github.event.issue.html_url }}
+      ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+      FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+
+    steps:
+      - name: Ensure labels exist
+        run: |
+          set -euo pipefail
+          gh label create feedback   --color "0E8A16" --description "应用内反馈 / 用户报告" --force
+          gh label create bug        --color "D73A4A" --description "可复现的问题" --force
+          gh label create suggestion --color "A2EEEF" --description "功能建议" --force
+          gh label create needs-triage --color "FBCA04" --description "等待维护者分类" --force
+
+      - name: Classify by title prefix
+        run: |
+          set -euo pipefail
+          labels="feedback,needs-triage"
+          case "$ISSUE_TITLE" in
+            "[Bug]"*)   labels="$labels,bug" ;;
+            "[建议]"*)  labels="$labels,suggestion" ;;
+            "[反馈]"*)  ;;
+          esac
+          gh issue edit "$ISSUE_NUMBER" --add-label "$labels"
+          gh issue comment "$ISSUE_NUMBER" --body-file - <<'EOF'
+          收到，谢谢反馈。维护者会尽快分类；补充信息可以直接回复这条。
+
+          - 如果是崩溃：应用会在下次启动时询问是否提交反馈，崩溃堆栈已经写在报告里。
+          - 如果是「扫描/清理结果不对」：请附上相关目录的截图和操作顺序，**不要**贴私人文件名。
+          - 如果涉及安全风险（误删、越权、隔离区异常），请在正文开头注明「安全」，会优先处理。
+          EOF
+
+      - name: Notify Feishu (optional)
+        run: |
+          set -euo pipefail
+          if [ -z "${FEISHU_WEBHOOK:-}" ]; then
+            echo "FEISHU_WEBHOOK 未配置，跳过推送。"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          text = "\n".join([
+              "收到新反馈 #" + os.environ["ISSUE_NUMBER"],
+              os.environ["ISSUE_TITLE"],
+              "来自 " + os.environ["ISSUE_AUTHOR"],
+              os.environ["ISSUE_URL"],
+          ])
+          payload = json.dumps({"msg_type": "text", "content": {"text": text}}).encode("utf-8")
+          request = urllib.request.Request(
+              os.environ["FEISHU_WEBHOOK"],
+              data=payload,
+              headers={"Content-Type": "application/json; charset=utf-8"},
+          )
+          with urllib.request.urlopen(request, timeout=10) as response:
+              print(response.read().decode("utf-8", "replace"))
+          PY
