@@ -18,7 +18,9 @@ jobs:
       ISSUE_TITLE: ${{ github.event.issue.title }}
       ISSUE_URL: ${{ github.event.issue.html_url }}
       ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
-      FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+      FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+      FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+      FEISHU_CHAT_ID: ${{ secrets.FEISHU_CHAT_ID }}
 
     steps:
       - name: Ensure labels exist
@@ -47,15 +49,33 @@ jobs:
           - 如果涉及安全风险（误删、越权、隔离区异常），请在正文开头注明「安全」，会优先处理。
           EOF
 
-      - name: Notify Feishu (optional)
+      - name: Notify Feishu
+        continue-on-error: true
         run: |
           set -euo pipefail
-          if [ -z "${FEISHU_WEBHOOK:-}" ]; then
-            echo "FEISHU_WEBHOOK 未配置，跳过推送。"
+          if [ -z "${FEISHU_APP_ID:-}" ] || [ -z "${FEISHU_APP_SECRET:-}" ] || [ -z "${FEISHU_CHAT_ID:-}" ]; then
+            echo "FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_CHAT_ID 未配置，跳过推送。"
             exit 0
           fi
           python3 - <<'PY'
           import json, os, urllib.request
+
+          def post(url, payload, token=None):
+              headers = {"Content-Type": "application/json; charset=utf-8"}
+              if token:
+                  headers["Authorization"] = "Bearer " + token
+              data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+              request = urllib.request.Request(url, data=data, headers=headers)
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  return json.loads(response.read().decode("utf-8"))
+
+          auth = post(
+              "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+              {"app_id": os.environ["FEISHU_APP_ID"], "app_secret": os.environ["FEISHU_APP_SECRET"]},
+          )
+          token = auth.get("tenant_access_token")
+          if not token:
+              raise SystemExit("Feishu auth failed: " + json.dumps(auth, ensure_ascii=False))
 
           text = "\n".join([
               "收到新反馈 #" + os.environ["ISSUE_NUMBER"],
@@ -63,12 +83,14 @@ jobs:
               "来自 " + os.environ["ISSUE_AUTHOR"],
               os.environ["ISSUE_URL"],
           ])
-          payload = json.dumps({"msg_type": "text", "content": {"text": text}}).encode("utf-8")
-          request = urllib.request.Request(
-              os.environ["FEISHU_WEBHOOK"],
-              data=payload,
-              headers={"Content-Type": "application/json; charset=utf-8"},
+          result = post(
+              "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id",
+              {
+                  "receive_id": os.environ["FEISHU_CHAT_ID"],
+                  "msg_type": "text",
+                  "content": json.dumps({"text": text}, ensure_ascii=False),
+              },
+              token,
           )
-          with urllib.request.urlopen(request, timeout=10) as response:
-              print(response.read().decode("utf-8", "replace"))
+          print(json.dumps(result, ensure_ascii=False))
           PY

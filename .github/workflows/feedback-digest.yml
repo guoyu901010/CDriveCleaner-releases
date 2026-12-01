@@ -16,7 +16,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
-      FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+      FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+      FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+      FEISHU_CHAT_ID: ${{ secrets.FEISHU_CHAT_ID }}
     steps:
       - name: Collect open feedback
         id: collect
@@ -47,16 +49,42 @@ jobs:
           print(text)
           PY
       - name: Push to Feishu
-        if: env.FEISHU_WEBHOOK != ''
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
+          if [ -z "${FEISHU_APP_ID:-}" ] || [ -z "${FEISHU_APP_SECRET:-}" ] || [ -z "${FEISHU_CHAT_ID:-}" ]; then
+            echo "FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_CHAT_ID 未配置，跳过推送。"
+            exit 0
+          fi
           python3 - <<'PY'
           import json, os, urllib.request
           text = open('digest.txt', encoding='utf-8').read()
-          body = json.dumps({"msg_type": "text", "content": {"text": text}}).encode()
-          req = urllib.request.Request(os.environ['FEISHU_WEBHOOK'], data=body,
-                                       headers={'Content-Type': 'application/json'})
-          with urllib.request.urlopen(req, timeout=15) as resp:
-              print(resp.status, resp.read().decode()[:200])
+
+          def post(url, payload, token=None):
+              headers = {"Content-Type": "application/json; charset=utf-8"}
+              if token:
+                  headers["Authorization"] = "Bearer " + token
+              data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+              request = urllib.request.Request(url, data=data, headers=headers)
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  return json.loads(response.read().decode("utf-8"))
+
+          auth = post(
+              "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+              {"app_id": os.environ["FEISHU_APP_ID"], "app_secret": os.environ["FEISHU_APP_SECRET"]},
+          )
+          token = auth.get("tenant_access_token")
+          if not token:
+              raise SystemExit("Feishu auth failed: " + json.dumps(auth, ensure_ascii=False))
+          result = post(
+              "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id",
+              {
+                  "receive_id": os.environ["FEISHU_CHAT_ID"],
+                  "msg_type": "text",
+                  "content": json.dumps({"text": text}, ensure_ascii=False),
+              },
+              token,
+          )
+          print(json.dumps(result, ensure_ascii=False))
           PY
